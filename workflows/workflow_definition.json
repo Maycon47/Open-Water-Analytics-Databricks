@@ -1,0 +1,47 @@
+{
+  "name": "open_water_analytics_pipeline",
+  "tasks": [
+    {
+      "task_key": "ingestion",
+      "notebook_path": "/Workspace/Users/<seu_usuario>/Open-Water-Analytics/notebooks/01_ingestion/01_api_ingestion",
+      "depends_on": []
+    },
+    {
+      "task_key": "bronze",
+      "notebook_path": "/Workspace/Users/<seu_usuario>/Open-Water-Analytics/notebooks/02_bronze/02_bronze_processing",
+      "depends_on": [
+        {
+          "task_key": "ingestion"
+        }
+      ]
+    },
+    {
+      "task_key": "silver",
+      "notebook_path": "/Workspace/Users/<seu_usuario>/Open-Water-Analytics/notebooks/03_silver/03_silver_transformation",
+      "depends_on": [
+        {
+          "task_key": "bronze"
+        }
+      ]
+    },
+    {
+      "task_key": "gold",
+      "notebook_path": "/Workspace/Users/<seu_usuario>/Open-Water-Analytics/notebooks/04_gold/04_gold_analytics",
+      "depends_on": [
+        {
+          "task_key": "silver"
+        }
+      ]
+    },
+    {
+      "task_key": "governance",
+      "notebook_path": "/Workspace/Users/<seu_usuario>/Open-Water-Analytics/notebooks/05_governance/05_delta_governance",
+      "depends_on": [
+        {
+          "task_key": "gold"
+        }
+      ]
+    }
+  ],
+  "note": "Definição de referência; substituir o caminho do Workspace e criar o Job na interface."
+}

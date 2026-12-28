@@ -1,0 +1,10 @@
+bundle:
+  name: open-water-analytics
+
+include:
+  - workflows/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
