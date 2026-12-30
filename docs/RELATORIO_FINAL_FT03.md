@@ -1,6 +1,6 @@
 # Relatório Final — FT03 Engenharia de Dados | Open Water Analytics
 
-**Data:** 28/12/2026 · **Prazo de entrega:** 30/12/2026 · **Estado do projeto:** concluído e validado de ponta a ponta
+**Data original:** 28/12/2026 · **Atualização final:** 30/12/2026 · **Prazo de entrega:** 30/12/2026 · **Estado do projeto:** concluído e validado de ponta a ponta
 
 ---
 
@@ -8,9 +8,9 @@
 
 O projeto Open Water Analytics entrega um pipeline de dados completo no Databricks Free Edition: ingestão resiliente de duas APIs públicas (USGS Water Data OGC API e Open-Meteo Forecast API), persistência bruta imutável em Landing (Unity Catalog Volume), arquitetura Medalhão Bronze/Silver/Gold sobre Delta Lake, governança de dados (histórico, Time Travel, OPTIMIZE, comentários) e orquestração de ponta a ponta com Databricks Workflows (5 tarefas sequenciais, definidas como código via Declarative Automation Bundle).
 
-Durante o desenvolvimento, uma auditoria técnica identificou dois problemas críticos — **P1** (Bronze não idempotente, reinsersão a cada reprocesso) e **P2** (sobrescrita de arquivos na Landing) — que foram corrigidos com introdução de `batch_id` único por execução, leitura de diretório, metadados de auditoria e MERGE insert-only. A correção foi testada (T1–T5) e o pipeline completo foi executado com sucesso em **28/12/2026** (run `378977879179260`, SUCCESS, ~181 s, 5/5 tarefas, primeira tentativa).
+Durante o desenvolvimento, uma auditoria técnica identificou dois problemas críticos — **P1** (Bronze não idempotente, reinsersão a cada reprocesso) e **P2** (sobrescrita de arquivos na Landing) — que foram corrigidos com introdução de `batch_id` único por execução, leitura de diretório, metadados de auditoria e MERGE insert-only. A correção foi testada (T1–T5), validada no Workflow em 28/12/2026 (run `378977879179260`) e novamente executada após os refinamentos de ingestão e Silver em **30/12/2026** (run `875368939937998`, SUCCESS, 186,7 s, 5/5 tarefas). A execução de 30/12 é a referência final desta entrega.
 
-Estado final comprovado: Bronze 30/30 registros (5 lotes rastreáveis), Silver 5/240, Gold 5/240/10, sem perda de histórico e sem operações destrutivas.
+Estado final comprovado em 30/12: Landing com 14 arquivos (7 pares por `batch_id`); Bronze 40/40 registros; Silver dimensão/fato 5/360; Gold dimensão/fato/agregado 5/360/15. Integridade e consistência foram revalidadas, sem operações destrutivas.
 
 ## 2. Objetivo
 
@@ -82,7 +82,7 @@ Python (`requests`) · PySpark · Spark SQL · Delta Lake (MERGE, DESCRIBE HISTO
 
 **Bronze (Delta).** Leitura de todos os envelopes do diretório da data; desaninhamento com `explode(records)`; metadados de auditoria `_source_file` (caminho real, de `_metadata.file_path` normalizado), `_ingestion_ts` e `_extracted_at`; validação fail-fast de duplicatas intralote; carga idempotente por **MERGE insert-only** por `(_source_file, monitoring_location_number)` — replay é no-op exato, lote novo entra como ingestão independente e linhas existentes nunca são alteradas (correção P1). Coluna aditiva `_extracted_at` criada por `ALTER TABLE` idempotente (limitação do compute serverless: `autoMerge.enabled` indisponível).
 
-**Silver (Delta).** Tipagem e limpeza (`cast`, `trim`, `upper`), coordenadas validadas, `dropDuplicates`; desaninhamento horário do `weather_response.hourly` via `posexplode` + `element_at` por índice (uma linha por localidade × hora UTC); validações fail-fast (chaves nulas, duplicatas `(location_id, forecast_time_utc)`); MERGE upsert por `location_id` (dimensão) e `(location_id, forecast_time_utc)` (fato).
+**Silver (Delta).** Tipagem e limpeza (`cast`, `trim`, `upper`), coordenadas validadas, deduplicação determinística por `row_number()` em janelas particionadas pelas chaves de negócio e ordenadas por `_ingestion_ts DESC, _source_file DESC` (refinamento de 30/12); desaninhamento horário do `weather_response.hourly` via `posexplode` + `element_at` por índice (uma linha por localidade × hora UTC); validações fail-fast (chaves nulas, duplicatas `(location_id, forecast_time_utc)`); MERGE upsert por `location_id` (dimensão) e `(location_id, forecast_time_utc)` (fato).
 
 **Gold (Delta).** Reconstrução a cada execução (`overwrite` + `overwriteSchema`): dimensão, fato horária com `forecast_date` e agregado diário.
 
@@ -122,13 +122,14 @@ Protocolo de testes da correção P1/P2 (detalhes em [`relatorio_tecnico_ingesta
 | T5 | Metadados e rastreabilidade | Aprovado (`_ingestion_ts`/`_source_file` sem nulos; batch_id nome = envelope em 3/3) |
 | T6 | Efeito a jusante (Silver/Gold) | Aprovado (28/12: fact 120→240, agg 5→10, dim 5 — crescimento incremental esperado) |
 | T7 | Workflow de ponta a ponta | Aprovado (run 378977879179260, SUCCESS, 5/5 tarefas) |
-| T8/T9 | Simulações de falha (ingestão/Bronze) | **Não executados** (comportamento garantido por desenho: nome único de arquivo, MERGE transacional, validação fail-fast) |
+| T-PARCIAL | Falha da Open-Meteo após resposta USGS | **Aprovado em 29/12**: extração das duas fontes ocorre antes da persistência; 0 arquivos JSON gravados no lote que falhou |
+| T8/T9 | Simulações de falha no processamento Bronze/Silver | **Não executados**; permanecem fora da evidência empírica disponível |
 
-Cronologia comprovada: 24/12 — auditoria, implementação P1/P2 e testes T1–T5 (interativo) + run de auditoria 492891695845760 (SUCCESS, 173 s); 28/12 — execução final end-to-end 378977879179260 (SUCCESS, ~181 s).
+Cronologia comprovada: 24/12 — auditoria inicial, implementação P1/P2 e testes T1–T5; run de auditoria `492891695845760` (SUCCESS, 173 s). 28/12 — execução end-to-end `378977879179260` (SUCCESS, ~181 s). 29/12 — refinamento da ingestão (extração antes da persistência), teste T-PARCIAL e backfill parcial de `_extracted_at`. 30/12 — deduplicação determinística Silver e execuções `117857911756924` (verificação) e `875368939937998` (entrega, SUCCESS, 186,7 s, 5/5 tarefas).
 
 ## 12. Resultados
 
-**Execução final (28/12/2026) — Job 533699613715352, Run 378977879179260, SUCCESS, ~181 s, primeira tentativa, sem erros ou reexecuções:**
+**Execução histórica (28/12/2026) — Job 533699613715352, Run 378977879179260, SUCCESS, ~181 s, primeira tentativa:**
 
 | Tarefa | Duração | Estado |
 |---|---:|---|
@@ -162,21 +163,21 @@ Cronologia comprovada: 24/12 — auditoria, implementação P1/P2 e testes T1–
 
 **Limitações conhecidas (executado, com ressalvas):**
 
-* `_extracted_at` não foi preenchido retroativamente nos lotes anteriores à criação da coluna (lote legado + dois primeiros lotes v2) — backfill pendente de decisão.
+* Backfill de `_extracted_at`: concluído para os dois primeiros lotes v2 (20 linhas no total, 10 por tabela, valores iguais aos envelopes e 0 divergências). Permanecem NULL apenas os 10 registros legados de cada tabela, pois os envelopes originais não existem mais; essa limitação permanece documentada no Unity Catalog.
 * Duplicatas históricas da Bronze (período pré-correção) preservadas por decisão — limpeza é etapa futura.
-* Política de retenção da Landing ainda a formalizar (crescimento de 1 par de arquivos por execução).
+* Política de retenção/arquivamento da Landing: proposta de preservação integral durante o FT03; formalização definitiva permanece como evolução. Nenhum arquivo foi excluído.
 * Horizonte de previsão: `forecast_days=1` (24 h por execução) — Open-Meteo Forecast não é histórico meteorológico.
 * Job com execução ONE_TIME (sem agendamento automático).
 
-**Funcionalidades não implementadas (por decisão de escopo, não são falhas):** backfill de `_extracted_at`; limpeza de duplicatas; VACUUM; testes de falha simulada (T8/T9); uso dos módulos `src/` no Workflow.
+**Funcionalidades não implementadas (por decisão de escopo, não são falhas):** limpeza das duplicatas históricas na Bronze; VACUUM; testes de falha simulada no processamento Bronze/Silver (T8/T9); uso dos módulos `src/` no Workflow. O backfill de `_extracted_at` foi executado parcialmente conforme descrito acima.
 
 ## 14. Conclusão
 
-O Open Water Analytics cumpre integralmente o escopo do FT03: um pipeline de engenharia de dados completo, executado e comprovado de ponta a ponta sobre Databricks, Unity Catalog, Delta Lake e Workflows. As fragilidades críticas identificadas na auditoria (P1/P2) foram corrigidas com mecanismos padrão de mercado — identificação de lotes, carga idempotente transacional e rastreabilidade de ponta a ponta — e validadas por protocolo de testes com evidências registradas. O modelo analítico Gold responde às perguntas de negócio definidas, e as pendências remanescentes (backfill, limpeza histórica, retenção e agendamento) estão documentadas como evoluções, sem comprometer a entrega. O projeto está pronto para publicação no GitHub e submissão em 30/12/2026.
+O Open Water Analytics cumpre integralmente o escopo do FT03: um pipeline de engenharia de dados completo, executado e comprovado de ponta a ponta sobre Databricks, Unity Catalog, Delta Lake e Workflows. As fragilidades críticas identificadas na auditoria (P1/P2) foram corrigidas com mecanismos padrão de mercado — identificação de lotes, carga idempotente transacional e rastreabilidade de ponta a ponta — e validadas por protocolo de testes com evidências registradas. O modelo analítico Gold responde às perguntas de negócio definidas, e as evoluções remanescentes (limpeza histórica opcional, formalização de retenção e eventual agendamento) estão documentadas, sem comprometer a entrega. O pacote final foi publicado na branch `main` do GitHub em 30/12/2026.
 
 ## 15. Atualização de finalização — 30/12/2026
 
-Seção aditiva que registra as correções e execuções finais posteriores a 28/12 (histórico acima preservado).
+Seção que consolida as correções e execuções finais posteriores a 28/12. As seções históricas permanecem para preservar a cronologia; esta seção representa o estado final da entrega.
 
 **Correções de robustez aplicadas e comprovadas (29–30/12):**
 
@@ -205,7 +206,7 @@ Seção aditiva que registra as correções e execuções finais posteriores a 2
 
 **Ressalva de governança:** o OPTIMIZE é executado pelo notebook 05, porém em tabelas de arquivo único a compactação é um no-op (sem commit OPTIMIZE no histórico Delta) — registrado com honestidade; VACUUM permanece não executado.
 
-**Pendência de entrega:** exportação dos artefatos finais (notebooks 01 v3 e 03 v2/P9, `src/extraction/pipeline.py` v3, documentação atualizada) ao GitHub — requer autorização explícita; nenhum commit/push realizado até esta data.
+**Publicação concluída:** notebooks 01 v3 e 03 v2 com deduplicação determinística, `src/extraction/pipeline.py` v3 e documentação final publicados na branch `main` em 30/12/2026. Commit de artefatos: `5b72d2361b76d792c308a8df63f733e1af3b26d7`; atualização posterior do status: `99af0c69326c42d5bc93085c10965239f860a969`; atualização do README: `cee51a18fc507799df0a2c1e392149d3eb5c632d`.
 
 ---
 
