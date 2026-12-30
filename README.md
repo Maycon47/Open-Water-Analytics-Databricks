@@ -259,7 +259,7 @@ Detalhes de deploy: [`README-DEPLOY.md`](README-DEPLOY.md).
 
 | Camada / tabela | Registros / estado |
 |---|---:|
-| Landing | 14 arquivos JSON · 7 lotes pareados por `batch_id` |
+| Landing | 14 arquivos JSON · 7 lotes pareados por `batch_id` (lote final `20261230T193323297843Z`) |
 | `bronze.usgs_monitoring_locations` | 40 |
 | `bronze.open_meteo_forecasts` | 40 |
 | `silver.dim_monitoring_location` | 5 |
@@ -306,11 +306,6 @@ O crescimento da Silver e da Gold (fato 120 → 240; agregado diário 5 → 10) 
 * **Nenhum VACUUM executado** (histórico Delta/Time Travel preservado).
 * **Workflow e arquitetura mantidos** — nenhuma alteração de definição do job na execução.
 
-**Execução de finalização — 30/12/2026 (após as correções P8/P9).**
-
-* **Job ID:** `533699613715352` · **Run ID:** `875368939937998` · **Estado:** SUCCESS · **Duração:** 186,7 s · 5/5 tarefas: ingestion 87 s · bronze 29 s · silver 26 s · gold 20 s · delta_governance 23 s. Execução de verificação anterior no mesmo dia: run `117857911756924` (SUCCESS, 181 s).
-* **Contagens finais:** Bronze 40/40 (7 lotes), Silver 5/360, Gold 5/360/15; Landing 14 arquivos (novo lote pareado `20261230T193323297843Z`). Integridade revalidada: 360/360 chaves únicas, 24 h/localidade/dia exatas, 0 órfãos, agregado reproduzido a partir da fato com 0 divergências; comentários UC 7/7 tabelas e 95/95 colunas.
-
 Relatório completo da entrega: [`docs/RELATORIO_FINAL_FT03.md`](docs/RELATORIO_FINAL_FT03.md).
 
 ## 23. Limitações conhecidas
@@ -325,7 +320,7 @@ Relatório completo da entrega: [`docs/RELATORIO_FINAL_FT03.md`](docs/RELATORIO_
 
 **Funcionalidades não implementadas (por decisão de escopo):** limpeza das duplicatas históricas; VACUUM/retenção; simulações de falha (testes T8/T9); uso dos módulos `src/` no Workflow.
 
-Nenhuma dessas pendências constitui falha da execução de 28/12/2026.
+Essas limitações estão documentadas e não comprometem a execução final de 30/12/2026.
 
 ## 24. Próximas evoluções
 
