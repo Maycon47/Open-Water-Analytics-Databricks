@@ -1,6 +1,6 @@
 # Relatório Técnico — Notebooks de Ingestão e Bronze (Correções P1/P2) | Open Water Analytics
 
-**Data:** 2026-12-24 (última atualização: 2026-12-28) · **Autor:** May · **Status:** Implementado e testado (T1–T7 aprovados; T8–T9 pendentes)
+**Data original:** 2026-12-24 · **Atualização:** 2026-12-30 · **Status:** P1/P2 implementados e testados (T1–T7); refinamento de ingestão validado com T-PARCIAL; T8/T9 do processamento Bronze/Silver permanecem não executados.
 
 **Objeto:** Este relatório documenta os notebooks `01_api_ingestion` e `02_bronze_processing` (workspace: `Open-Water-Analytics/Open-Water-Analytics-Workspace-Import/`), que juntos formam a unidade de correção dos problemas **P1** (falta de idempotência da Bronze) e **P2** (sobrescrita de arquivos na Landing) identificados na auditoria técnica (`docs/relatorio_auditoria_tecnica.md`). A análise foi feita sobre o código efetivamente presente nos notebooks após a implementação, e as evidências citadas provêm de execuções reais registradas em 2026-12-24.
 
@@ -288,7 +288,7 @@ Ponto-chave do desenho: a Landing é o **ponto de comunicação** entre os dois 
 
 ## 6. Testes e validações
 
-T1–T5 executados em modo **interativo** em 2026-12-24; T6–T7 executados via Workflow completo em 2026-12-28 (job 533699613715352, run **378977879179260**, SUCCESS — execução final end-to-end do FT03). Baseline coletado antes da implementação: Bronze 10/10 (1 grupo `_source_file` legado), Silver 5/120, Gold 5/120/5, Landing com 2 arquivos legados.
+T1–T5 foram executados em modo **interativo** em 2026-12-24; T6–T7 foram executados via Workflow em 2026-12-28 (job 533699613715352, run **378977879179260**, SUCCESS). A execução de entrega posterior está registrada na seção 10: run `875368939937998` (30/12/2026, SUCCESS, 186,7 s, 5/5 tarefas). Baseline histórico coletado antes da implementação: Bronze 10/10 (1 grupo `_source_file` legado), Silver 5/120, Gold 5/120/5, Landing com 2 arquivos legados.
 
 ### Testes executados e aprovados
 
@@ -306,21 +306,20 @@ A validação fail-fast de duplicatas intralote também foi exercitada (contagen
 
 ### Testes não executados
 
-* **T8/T9** — simulações de falha durante a ingestão e durante o processamento Bronze.
+* **T8/T9** — simulações de falha no processamento Bronze/Silver permanecem não executadas. O cenário de falha parcial da ingestão (USGS responde e Open-Meteo falha) foi exercitado separadamente em T-PARCIAL, com aprovação.
 
 (T6 e T7 foram aprovados em 2026-12-28, conforme a tabela acima.)
 
 ### Limitações conhecidas
 
-* `_extracted_at` está **NULL** nas linhas ingeridas antes da coluna existir: lote legado (10 linhas/tabela) e os dois primeiros lotes v2 (5+5). Somente o lote `20261224T222731492239Z` (e lotes futuros) carrega o valor. Backfill pendente de aprovação.
+* `_extracted_at`: backfill concluído para os dois primeiros lotes v2 (10 linhas por tabela; 20 no total), com valores iguais aos envelopes e 0 divergências. Permanecem NULL apenas os 10 registros do lote legado por tabela, pois não há envelope original disponível para recuperar o timestamp.
 * As **duplicatas históricas** do período pré-correção (10 linhas / 5 chaves por tabela, mesmo `_source_file` legado) foram deliberadamente **preservadas** (restrição de não exclusão); a limpeza é etapa futura com aprovação específica.
-* O comportamento em falha (T8/T9) é garantido por desenho (nome único de arquivo; MERGE transacional; validação fail-fast), mas **não** foi exercitado empiricamente.
+* O cenário parcial de ingestão foi testado em T-PARCIAL: uma falha da Open-Meteo após resposta da USGS não grava nenhum dos dois envelopes. As simulações de falha durante o processamento Bronze/Silver (T8/T9) não foram executadas; não devem ser descritas como comprovadas empiricamente.
 
 ### Pendências
 
-1. Backfill de `_extracted_at` nos lotes antigos (mediante aprovação);
-2. Decisão sobre limpeza das duplicatas históricas da Bronze;
-3. Política de retenção/arquivamento da Landing (crescimento de 1 par de arquivos por execução).
+1. Decisão sobre eventual limpeza das duplicatas históricas da Bronze (preservadas deliberadamente; sem exclusão realizada);
+2. Formalização da política de retenção/arquivamento da Landing (histórico preservado; nenhuma exclusão executada).
 
 ---
 
@@ -344,7 +343,7 @@ A validação fail-fast de duplicatas intralote também foi exercitada (contagen
 
 **Integração a jusante:**
 
-* `03_silver_transformation` consome as duas tabelas Bronze selecionando colunas explicitamente, portanto **não** é afetado pela coluna aditiva `_extracted_at`; realiza o desaninhamento horário de `weather_response` e a deduplicação por chave de negócio; contagens Silver (5/120) confirmadas inalteradas.
+* `03_silver_transformation` consome as duas tabelas Bronze selecionando colunas explicitamente, portanto **não** é afetado pela coluna aditiva `_extracted_at`; realiza o desaninhamento horário de `weather_response` e deduplicação determinística por chave de negócio. No estado final de 30/12, a Silver contém dimensão com 5 linhas e fato com 360 linhas; a correção de deduplicação utiliza `row_number()` ordenado por `_ingestion_ts DESC, _source_file DESC`.
 
 **Artefatos de referência:** `docs/correcoes_p1_p2/` (proposta A–G, notebooks v2 e originais v1 preservados para diff), `docs/relatorio_auditoria_tecnica.md` (auditoria que motivou a correção).
 
@@ -368,7 +367,7 @@ A validação fail-fast de duplicatas intralote também foi exercitada (contagen
 
 **Oportunidades de evolução:**
 
-* Backfill de `_extracted_at` e limpeza das duplicatas históricas (ambos com aprovação);
+* Decisão sobre a limpeza opcional das duplicatas históricas da Bronze, preservadas por decisão;
 * Arquivamento/limpeza gradual da Landing por retenção (ex.: manter N lotes por data);
 * Tabelas de propriedades Delta e otimização (feitas no notebook 05, fora do escopo);
 * Métrica de frescor por `_extracted_at` em dashboards de monitoramento do pipeline.
@@ -377,4 +376,55 @@ A validação fail-fast de duplicatas intralote também foi exercitada (contagen
 
 ## 9. Conclusão
 
-Os notebooks `01_api_ingestion` e `02_bronze_processing` formam a fronteira de entrada do pipeline Open Water Analytics: o primeiro transforma APIs públicas em **lotes brutos imutáveis e rastreáveis** na Landing (correção P2 — `batch_id` único por execução, sem sobrescrita); o segundo converte esses lotes em **tabelas Bronze idempotentes** (correção P1 — leitura por diretório, metadados de auditoria, validação fail-fast e MERGE insert-only). Juntos, eles eliminam as duas fragilidades críticas apontadas pela auditoria sem alterar o contrato de orquestração, os notebooks a jusante ou qualquer objeto do Unity Catalog, e estabelecem a cadeia de rastreabilidade **execução → `batch_id` → arquivo → `_source_file` → registro Bronze**, verificada empiricamente pelos testes T1–T5. As pendências registradas (backfill de `_extracted_at` e decisão sobre duplicatas históricas) não afetam o comportamento operacional do pipeline, apenas a completude dos metadados e a higiene histórica da Bronze.
+Os notebooks `01_api_ingestion` e `02_bronze_processing` formam a fronteira de entrada do pipeline Open Water Analytics: o primeiro transforma APIs públicas em **lotes brutos imutáveis e rastreáveis** na Landing (correção P2 — `batch_id` único por execução, sem sobrescrita); o segundo converte esses lotes em **tabelas Bronze idempotentes** (correção P1 — leitura por diretório, metadados de auditoria, validação fail-fast e MERGE insert-only). Juntos, eles eliminam as duas fragilidades críticas apontadas pela auditoria sem alterar o contrato de orquestração, os notebooks a jusante ou qualquer objeto do Unity Catalog, e estabelecem a cadeia de rastreabilidade **execução → `batch_id` → arquivo → `_source_file` → registro Bronze**, verificada empiricamente pelos testes T1–T5. O backfill de `_extracted_at` foi executado nos lotes v2 para os quais havia envelope disponível; os registros legados permanecem sem timestamp recuperável. A decisão sobre eventual limpeza histórica da Bronze permanece separada do comportamento operacional e não foi executada.
+
+
+---
+
+## 10. Atualização de finalização — 29 e 30/12/2026
+
+Esta seção complementa as evidências históricas das seções anteriores. Os resultados de 24 e 28/12 permanecem preservados como registros das etapas em que foram observados.
+
+### 10.1 Refinamento de ingestão — persistência somente após extração completa
+
+O notebook `01_api_ingestion` e o módulo de referência `src/extraction/pipeline.py` foram atualizados para a versão v3. A sequência passa a extrair e validar a resposta da USGS e as previsões Open-Meteo para as localidades selecionadas antes de gravar qualquer envelope na Landing. Os dois arquivos são persistidos com o mesmo `batch_id` somente após ambas as fontes responderem corretamente.
+
+O teste controlado T-PARCIAL simulou a situação em que a USGS responde e a Open-Meteo falha: **nenhum arquivo JSON foi gravado para o lote incompleto**. A versão v3 foi posteriormente executada no Workflow final de 30/12.
+
+### 10.2 Backfill de `_extracted_at`
+
+Em 29/12/2026 foi executado MERGE UPDATE-only para recuperar `_extracted_at` dos dois primeiros lotes v2 que possuíam envelopes disponíveis. Foram atualizadas 10 linhas por tabela (20 no total), sem inserções ou exclusões; os timestamps coincidiram com os valores dos envelopes, com zero divergências. O lote legado permanece com 10 registros por tabela sem `_extracted_at`, pois não há envelope original disponível. Nenhuma limpeza das duplicatas históricas foi executada.
+
+### 10.3 Deduplicação determinística na Silver
+
+Em 30/12/2026, o notebook `03_silver_transformation` foi refinado para substituir `dropDuplicates` por seleção determinística via `row_number()`, particionada pelas chaves de negócio e ordenada por `_ingestion_ts DESC, _source_file DESC`. A validação por `EXCEPT` bidirecional apresentou zero divergências, confirmando a estabilidade do resultado nas execuções comparadas.
+
+### 10.4 Execuções de Workflow após os refinamentos
+
+Job `533699613715352`:
+
+| Run ID | Data | Duração | Estado |
+|---|---|---:|---|
+| `117857911756924` | 30/12/2026 | 181 s | SUCCESS, 5/5 tarefas |
+| `875368939937998` | 30/12/2026 | 186,7 s | SUCCESS, 5/5 tarefas — execução de entrega |
+
+Na execução de entrega, as tarefas tiveram as seguintes durações: ingestion 87 s, bronze 29 s, silver 26 s, gold 20 s e delta_governance 23 s.
+
+Estado validado após o run `875368939937998`:
+
+- Landing: 14 arquivos JSON, correspondentes a 7 pares por `batch_id`; lote mais recente `20261230T193323297843Z`.
+- Bronze: 40 registros por tabela, 7 lotes rastreáveis e nenhum lote sem par.
+- Silver: dimensão com 5 registros e fato com 360 chaves únicas; 24 horários por localidade/dia e zero registros órfãos.
+- Gold: dimensão 5, fato 360 e agregado diário 15; consistência Silver→Gold e recálculo do agregado sem divergências.
+- Unity Catalog: comentários em 7/7 tabelas e 95/95 colunas.
+- Governança Delta: Time Travel funcional; nenhuma operação destrutiva; VACUUM não executado. OPTIMIZE foi chamado, mas não gerou commit de compactação no cenário de tabela com arquivo único.
+
+### 10.5 Estado das pendências
+
+- **Concluídos:** P1/P2, refinamento de ingestão descrito em 10.1, backfill parcial tecnicamente possível descrito em 10.2, e deduplicação determinística na Silver descrita em 10.3.
+- **Não executados:** testes de falha no processamento Bronze/Silver (T8/T9); VACUUM; limpeza das duplicatas históricas da Bronze.
+- **Evoluções não aplicadas:** formalização definitiva da retenção da Landing, ampliação do horizonte meteorológico além de `forecast_days=1`, agendamento automático do Job e integração efetiva dos módulos `src/` ao Workflow.
+
+### 10.6 Publicação dos artefatos
+
+A versão final do notebook 01 v3, notebook 03 com deduplicação determinística, módulo `src/extraction/pipeline.py` v3 e documentação atualizada foi publicada na branch `main` do repositório GitHub em 30/12/2026. O commit de publicação dos artefatos é `5b72d2361b76d792c308a8df63f733e1af3b26d7`. A atualização deste relatório ocorre após essa publicação.
