@@ -174,6 +174,39 @@ Cronologia comprovada: 24/12 — auditoria, implementação P1/P2 e testes T1–
 
 O Open Water Analytics cumpre integralmente o escopo do FT03: um pipeline de engenharia de dados completo, executado e comprovado de ponta a ponta sobre Databricks, Unity Catalog, Delta Lake e Workflows. As fragilidades críticas identificadas na auditoria (P1/P2) foram corrigidas com mecanismos padrão de mercado — identificação de lotes, carga idempotente transacional e rastreabilidade de ponta a ponta — e validadas por protocolo de testes com evidências registradas. O modelo analítico Gold responde às perguntas de negócio definidas, e as pendências remanescentes (backfill, limpeza histórica, retenção e agendamento) estão documentadas como evoluções, sem comprometer a entrega. O projeto está pronto para publicação no GitHub e submissão em 30/12/2026.
 
+## 15. Atualização de finalização — 30/12/2026
+
+Seção aditiva que registra as correções e execuções finais posteriores a 28/12 (histórico acima preservado).
+
+**Correções de robustez aplicadas e comprovadas (29–30/12):**
+
+* **P8 (29/12, v3 da ingestão):** extrair e validar AMBAS as APIs antes de gravar os envelopes — falha em uma fonte não deixa lote parcial na Landing (testes controlados T1–T6/T-PARCIAL; 0 arquivos JSON no lote falho).
+* **P9 (30/12, v2 do notebook 03):** deduplicação Silver determinística por `row_number` (ordem `_ingestion_ts DESC, _source_file DESC`) em substituição ao `dropDuplicates` — prevalece o snapshot mais recente por chave; idempotência estrita comprovada por EXCEPT bidirecional 0/0 entre versões consecutivas (TS1/TS2).
+* **Backfill `_extracted_at` (29/12, aprovado):** MERGE UPDATE-only, 20 linhas (10/tabela) nos 2 primeiros lotes v2, valores idênticos aos envelopes (0 divergências); 10 legados/tabela permanecem NULL (sem envelope — limitação documentada no UC).
+
+**Execuções finais (Job `533699613715352`, após P8/P9):**
+
+| Run | Data/hora (UTC) | Duração | Estado |
+|---|---|---:|---|
+| `117857911756924` | 30/12 ~18:30 | 181 s | SUCCESS, 5/5 tarefas (verificação pós-P9) |
+| `875368939937998` | 30/12 19:32 | 186,7 s | SUCCESS, 5/5 tarefas — **execução de entrega** (ingestion 87 s · bronze 29 s · silver 26 s · gold 20 s · governance 23 s) |
+
+**Estado final comprovado (pós-run `875368939937998`, validado por consultas):**
+
+| Camada | Estado | Evidência |
+|---|---|---|
+| Landing | 14 JSON, 7 lotes pareados por `batch_id` (novo lote `20261230T193323297843Z`) | listagem do Volume |
+| Bronze | 40/40 linhas, 7 lotes, MERGE ins=5/tabela (usgs v60, meteo v21), 0 nulos de metadados, 0 lotes sem par | SQL + DESCRIBE HISTORY |
+| Silver | dim 5, fact 360/360 chaves únicas; 24h exatas por localidade/dia (24, 28 e 30/12 × 120); 0 órfãos; origem do dia 30/12 determinística (lote mais recente) | SQL |
+| Gold | dim 5, fact 360, agg 15/15; consistência Silver→Gold 0/0 divergências; **recálculo do agregado = 0 divergências** | SQL |
+| Governança | Time Travel funcional (fact v0 = 120 linhas); 0 operações destrutivas nas 7 tabelas; comentários UC 7/7 tabelas e 95/95 colunas | DESCRIBE HISTORY + information_schema |
+
+**Perguntas de negócio (valores finais observados):** temperatura média 3,19–5,43 °C por localidade/dia; precipitação acumulada 0,0 mm; 0 h com precipitação; umidade 51,8–73,8% e vento 4,2–18,0 km/h entre localidades.
+
+**Ressalva de governança:** o OPTIMIZE é executado pelo notebook 05, porém em tabelas de arquivo único a compactação é um no-op (sem commit OPTIMIZE no histórico Delta) — registrado com honestidade; VACUUM permanece não executado.
+
+**Pendência de entrega:** exportação dos artefatos finais (notebooks 01 v3 e 03 v2/P9, `src/extraction/pipeline.py` v3, documentação atualizada) ao GitHub — requer autorização explícita; nenhum commit/push realizado até esta data.
+
 ---
 
 Documentação relacionada: [`../README.md`](../README.md) · [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) · [`relatorio_auditoria_tecnica.md`](relatorio_auditoria_tecnica.md) · [`relatorio_tecnico_ingestao_bronze_p1_p2.md`](relatorio_tecnico_ingestao_bronze_p1_p2.md) · [`correcoes_p1_p2/`](correcoes_p1_p2) · [`architecture/`](architecture) · [`data_dictionary/`](data_dictionary)

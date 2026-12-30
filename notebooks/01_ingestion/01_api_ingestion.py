@@ -107,21 +107,28 @@ if not selected:
 
 # COMMAND ----------
 
-# Persiste o envelope bruto da fonte USGS no Volume.
+# Identidade do lote (batch_id) e diretórios — NADA é gravado nesta célula.
 # [v2 | P2] batch_id único por execução: o nome do arquivo carrega o timestamp UTC com
 # microssegundos, portanto reexecuções no mesmo dia NÃO sobrescrevem envelopes anteriores.
+# [v3 | robustez] extrair antes de persistir: os dois envelopes só são gravados na célula
+# seguinte, DEPOIS que AMBAS as fontes responderem — uma falha na Open-Meteo (mesmo após
+# retries) não deixa um lote USGS órfão na Landing nem declara ingestão parcial como completa.
 # O overwrite=True permanece apenas para tornar a própria execução idempotente em retentativas.
 batch_ts = datetime.now(timezone.utc)
 stamp = batch_ts.isoformat()
 batch_id = batch_ts.strftime("%Y%m%dT%H%M%S%fZ")
 usgs_dir = f"{LANDING}/usgs/ingestion_date={run_date}"
+weather_dir = f"{LANDING}/open_meteo/ingestion_date={run_date}"
 dbutils.fs.mkdirs(usgs_dir)
+dbutils.fs.mkdirs(weather_dir)
 usgs_path = f"{usgs_dir}/monitoring_locations_{batch_id}.json"
-dbutils.fs.put(usgs_path, json.dumps({"extracted_at_utc": stamp, "batch_id": batch_id, "records": selected}, ensure_ascii=False), True)
+weather_path = f"{weather_dir}/weather_forecasts_{batch_id}.json"
 
 # COMMAND ----------
 
 # Open-Meteo Forecast: timezone UTC e variáveis horárias.
+# [v3 | robustez] extrair antes de persistir: se QUALQUER requisição falhar (após
+# retentativas), a exceção interrompe esta célula antes de qualquer gravação em disco.
 weather_records = []
 for loc in selected:
     location_id = loc.get("monitoring_location_number") or loc.get("id")
@@ -132,6 +139,8 @@ for loc in selected:
         "forecast_days": 1,
         "timezone": "UTC"
     })
+    if not isinstance(payload, dict) or not (payload.get("hourly") or {}).get("time"):
+        raise ValueError(f"Resposta Open-Meteo sem série horária para {location_id}.")
     weather_records.append({
         "monitoring_location_number": location_id,
         "monitoring_location_name": loc.get("monitoring_location_name") or loc.get("name"),
@@ -140,10 +149,10 @@ for loc in selected:
         "longitude": float(loc["longitude"]),
         "weather_response": payload
     })
-weather_dir = f"{LANDING}/open_meteo/ingestion_date={run_date}"
-dbutils.fs.mkdirs(weather_dir)
-# [v2 | P2] mesmo batch_id do envelope USGS: os dois arquivos de uma execução ficam pareados.
-weather_path = f"{weather_dir}/weather_forecasts_{batch_id}.json"
+
+# [v2 | P2] persistência dos DOIS envelopes pareados pelo mesmo batch_id, somente
+# após ambas as fontes responderem com sucesso (nada parcial é gravado).
+dbutils.fs.put(usgs_path, json.dumps({"extracted_at_utc": stamp, "batch_id": batch_id, "records": selected}, ensure_ascii=False), True)
 dbutils.fs.put(weather_path, json.dumps({"extracted_at_utc": stamp, "batch_id": batch_id, "records": weather_records}, ensure_ascii=False), True)
 
 print({"usgs_locations": len(selected), "weather_locations": len(weather_records),

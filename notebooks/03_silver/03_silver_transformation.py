@@ -18,6 +18,11 @@ cat = "open_water_analytics"
 # COMMAND ----------
 
 # Dimensão de localidades: tipos, textos, coordenadas e chave.
+# [v2 | P9] Deduplicação DETERMINÍSTICA por location_id: prevalece o registro do lote mais
+# recente (_ingestion_ts DESC, _source_file DESC como desempate estável). O dropDuplicates
+# anterior não garante qual linha sobrevive (ordem de varredura arbitrária no Spark), o que
+# poderia alterar _source_file/_ingestion_ts entre reexecuções e quebrar a idempotência.
+from pyspark.sql import Window
 usgs = spark.table(f"{cat}.bronze.usgs_monitoring_locations")
 locations = (usgs.select(
     F.col("monitoring_location_number").cast("string").alias("location_id"),
@@ -28,12 +33,19 @@ locations = (usgs.select(
     F.col("longitude").cast("double").alias("longitude"),
     "_ingestion_ts", "_source_file")
     .filter("location_id IS NOT NULL")
-    .filter(F.col("latitude").between(-90,90) & F.col("longitude").between(-180,180))
-    .dropDuplicates(["location_id"]))
+    .filter(F.col("latitude").between(-90,90) & F.col("longitude").between(-180,180)))
+_loc_rank = Window.partitionBy("location_id").orderBy(F.col("_ingestion_ts").desc(), F.col("_source_file").desc())
+locations = (locations.withColumn("_rn", F.row_number().over(_loc_rank))
+             .filter(F.col("_rn") == 1).drop("_rn"))
 
 # COMMAND ----------
 
 # Explode arrays Open-Meteo: uma linha por localidade e horário UTC.
+# [v2 | P9] Deduplicação DETERMINÍSTICA por (location_id, forecast_time_utc): prevalece o
+# snapshot horário do lote mais recente (_ingestion_ts DESC, _source_file DESC). Substitui o
+# dropDuplicates (não determinístico) para garantir que reexecuções produzam exatamente os
+# mesmos valores — requisito de idempotência do MERGE upsert desta camada.
+from pyspark.sql import Window
 raw = spark.table(f"{cat}.bronze.open_meteo_forecasts")
 base = raw.select(
     F.col("monitoring_location_number").cast("string").alias("location_id"),
@@ -51,8 +63,10 @@ weather = exploded.select(
     F.element_at("humidity", F.col("idx")+1).cast("double").alias("relative_humidity_2m"),
     F.element_at("precip", F.col("idx")+1).cast("double").alias("precipitation_mm"),
     F.element_at("wind", F.col("idx")+1).cast("double").alias("wind_speed_10m"),
-    "_ingestion_ts","_source_file"
-).dropDuplicates(["location_id","forecast_time_utc"])
+    "_ingestion_ts","_source_file")
+_fact_rank = Window.partitionBy("location_id","forecast_time_utc").orderBy(F.col("_ingestion_ts").desc(), F.col("_source_file").desc())
+weather = (weather.withColumn("_rn", F.row_number().over(_fact_rank))
+           .filter(F.col("_rn") == 1).drop("_rn"))
 
 # COMMAND ----------
 

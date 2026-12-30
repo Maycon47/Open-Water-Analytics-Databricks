@@ -1,6 +1,6 @@
 # Open Water Analytics — FT03 Engenharia de Dados
 
-Pipeline de dados de ponta a ponta no Databricks: extração de duas APIs públicas via REST, Landing em Unity Catalog Volume, arquitetura Medalhão (Bronze → Silver → Gold) sobre Delta Lake, governança de dados e orquestração com Databricks Workflows. Projeto executado e validado de ponta a ponta (execução comprovada em 28/12/2026).
+Pipeline de dados de ponta a ponta no Databricks: extração de duas APIs públicas via REST, Landing em Unity Catalog Volume, arquitetura Medalhão (Bronze → Silver → Gold) sobre Delta Lake, governança de dados e orquestração com Databricks Workflows. Projeto executado e validado de ponta a ponta (execuções comprovadas em 28/12/2026 e 30/12/2026 — finalização: run `875368939937998`, SUCCESS, 5/5 tarefas).
 
 **Tecnologias:** Python · PySpark · Spark SQL · Delta Lake · Databricks Free Edition (compute serverless) · Unity Catalog · Databricks Workflows · Declarative Automation Bundle (DAB) · Git/GitHub.
 
@@ -177,8 +177,8 @@ Documentação aprofundada de 01/02 (correções P1/P2): [`docs/relatorio_tecnic
 
 ## 15. Transformações da Silver
 
-* **Dimensão** (`dim_monitoring_location`): casts (`location_id` string), `trim`/`upper` em textos, coordenadas `double` validadas entre −90/90 e −180/180, `dropDuplicates` por `location_id`.
-* **Fato** (`fact_weather_forecast`): desaninhamento do `weather_response.hourly` com `posexplode` dos horários e `element_at` alinhado por índice — uma linha por localidade × hora UTC (`forecast_time_utc`, `temperature_2m`, `relative_humidity_2m`, `precipitation_mm`, `wind_speed_10m`).
+* **Dimensão** (`dim_monitoring_location`): casts (`location_id` string), `trim`/`upper` em textos, coordenadas `double` validadas entre −90/90 e −180/180, deduplicação determinística por `location_id` (prevalece o lote mais recente — correção P9, 30/12/2026).
+* **Fato** (`fact_weather_forecast`): desaninhamento do `weather_response.hourly` com `posexplode` dos horários e `element_at` alinhado por índice — uma linha por localidade × hora UTC (`forecast_time_utc`, `temperature_2m`, `relative_humidity_2m`, `precipitation_mm`, `wind_speed_10m`), com deduplicação determinística por `(location_id, forecast_time_utc)` (P9).
 * **Validações fail-fast:** chaves nulas, coordenadas inválidas e duplicatas por `(location_id, forecast_time_utc)` abortam a execução.
 * **Carga:** MERGE upsert (`whenMatchedUpdateAll` + `whenNotMatchedInsertAll`) por `location_id` (dimensão) e `(location_id, forecast_time_utc)` (fato) — nova extração adiciona o novo dia de previsão sem duplicar o existente.
 
@@ -195,7 +195,7 @@ Documentação aprofundada de 01/02 (correções P1/P2): [`docs/relatorio_tecnic
 
 * **Histórico:** `DESCRIBE HISTORY` evidencia cada versão (CREATE, MERGE, overwrite, OPTIMIZE).
 * **Time Travel:** leitura de versões anteriores via `versionAsOf` — nenhuma gravação destrutiva é feita.
-* **OPTIMIZE:** compactação de arquivos aplicada na tabela Gold de agregado.
+* **OPTIMIZE:** executado na tabela Gold de agregado; no volume atual (tabela de arquivo único) a compactação é um no-op e não gera commit no histórico Delta — registrado com honestidade. VACUUM deliberadamente não executado (histórico/Time Travel preservados).
 * **Comentários:** `COMMENT ON TABLE` e `ALTER TABLE ... ALTER COLUMN ... COMMENT` documentam tabela e colunas no Unity Catalog.
 * **VACUUM não é executado** — decisão explícita para preservar integralmente o histórico/Time Travel.
 
@@ -211,7 +211,7 @@ Documentação aprofundada de 01/02 (correções P1/P2): [`docs/relatorio_tecnic
 * 5 tarefas `notebook_task` sequenciais: `ingestion` → `bronze` → `silver` → `gold` → `delta_governance`; `max_concurrent_runs = 1`.
 * Parâmetros da tarefa `ingestion`: `run_date = {{job.start_time.iso_date}}`, `max_locations = 5`, `page_size = 100`.
 * Definição como código: `workflows/open_water_analytics_job.yml` incluído por `databricks.yml` (DAB, target `dev`). Instruções de deploy em [`README-DEPLOY.md`](README-DEPLOY.md).
-* **Execução comprovada:** run `378977879179260` (28/12/2026), SUCCESS na primeira tentativa, ~181 s (detalhes na seção 22).
+* **Execuções comprovadas:** run `378977879179260` (28/12/2026, SUCCESS na primeira tentativa, ~181 s) e run de finalização `875368939937998` (30/12/2026, SUCCESS, 186,7 s, 5/5 tarefas, após as correções P8/P9) (detalhes na seção 22).
 * **Caminhos atualizados (28/12/2026):** após a reorganização dos notebooks em `notebooks/0X_*/`, os caminhos das cinco tarefas foram atualizados em `workflows/open_water_analytics_job.yml` e o bundle reimplantado no dev — o Job `533699613715352` foi atualizado **in place** (deployment version 2), preservando ID, dependências, parâmetros e `max_concurrent_runs=1`.
 
 ## 20. Parâmetros e widgets
@@ -276,19 +276,24 @@ O crescimento da Silver e da Gold (fato 120 → 240; agregado diário 5 → 10) 
 * **Nenhum VACUUM executado** (histórico Delta/Time Travel preservado).
 * **Workflow e arquitetura mantidos** — nenhuma alteração de definição do job na execução.
 
+**Execução de finalização — 30/12/2026 (após as correções P8/P9).**
+
+* **Job ID:** `533699613715352` · **Run ID:** `875368939937998` · **Estado:** SUCCESS · **Duração:** 186,7 s · 5/5 tarefas: ingestion 87 s · bronze 29 s · silver 26 s · gold 20 s · delta_governance 23 s. Execução de verificação anterior no mesmo dia: run `117857911756924` (SUCCESS, 181 s).
+* **Contagens finais:** Bronze 40/40 (7 lotes), Silver 5/360, Gold 5/360/15; Landing 14 arquivos (novo lote pareado `20261230T193323297843Z`). Integridade revalidada: 360/360 chaves únicas, 24 h/localidade/dia exatas, 0 órfãos, agregado reproduzido a partir da fato com 0 divergências; comentários UC 7/7 tabelas e 95/95 colunas.
+
 Relatório completo da entrega: [`docs/RELATORIO_FINAL_FT03.md`](docs/RELATORIO_FINAL_FT03.md).
 
 ## 23. Limitações conhecidas
 
 **Limitações conhecidas (executado, com ressalvas):**
 
-* `_extracted_at` não foi preenchido retroativamente nos lotes anteriores à criação da coluna (lote legado e dois primeiros lotes v2) — backfill pendente de decisão.
+* ~~`_extracted_at` retroativo~~ — backfill executado em 29/12/2026 (MERGE UPDATE-only aprovado; 20 linhas, valores idênticos aos envelopes); permanecem NULL apenas os 10 registros legados/tabela por ausência de envelope (limitação documentada no UC).
 * As duplicatas históricas da Bronze (10 linhas por tabela, do período pré-correção) foram **deliberadamente preservadas**; a limpeza é etapa futura.
 * A política de retenção da Landing (crescimento de 1 par de arquivos por execução) ainda **pode ser formalizada**.
 * O horizonte de previsão é o configurado no projeto (`forecast_days=1`, 24 h por execução) — a API não é histórico meteorológico.
 * O job permanece com execução **ONE_TIME** (manual), sem agendamento automático.
 
-**Funcionalidades não implementadas (por decisão de escopo):** backfill de `_extracted_at`; limpeza das duplicatas históricas; VACUUM/retenção; simulações de falha (testes T8/T9); uso dos módulos `src/` no Workflow.
+**Funcionalidades não implementadas (por decisão de escopo):** limpeza das duplicatas históricas; VACUUM/retenção; simulações de falha (testes T8/T9); uso dos módulos `src/` no Workflow.
 
 Nenhuma dessas pendências constitui falha da execução de 28/12/2026.
 
