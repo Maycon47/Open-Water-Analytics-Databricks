@@ -152,7 +152,7 @@ Documentação aprofundada de 01/02 (correções P1/P2): [`docs/relatorio_tecnic
 * `Timeout` e `ConnectionError` seguem o mesmo esquema de backoff e re-levantam na última tentativa.
 * Validação do payload (deve ser objeto JSON) e `raise_for_status()` para erros definitivos.
 * **Fail-fast na seleção:** se nenhuma estação ST válida for encontrada, a execução falha explicitamente antes de gravar qualquer arquivo.
-* Gravação atômica por execução: nome de arquivo com `batch_id`; o `overwrite=True` do `dbutils.fs.put` só pode afetar o arquivo da própria execução (segurança em retentativas).
+* **Persistência após extração completa (P8):** as duas APIs são consultadas e validadas antes da gravação dos envelopes. Se a Open-Meteo falhar, nenhum arquivo parcial USGS é persistido. Os dois arquivos são gravados com o mesmo `batch_id`; `overwrite=True` só pode afetar o arquivo da própria execução (segurança em retentativas).
 
 ## 12. Estratégia de paginação
 
@@ -180,6 +180,7 @@ Documentação aprofundada de 01/02 (correções P1/P2): [`docs/relatorio_tecnic
 * **Dimensão** (`dim_monitoring_location`): casts (`location_id` string), `trim`/`upper` em textos, coordenadas `double` validadas entre −90/90 e −180/180, deduplicação determinística por `location_id` (prevalece o lote mais recente — correção P9, 30/12/2026).
 * **Fato** (`fact_weather_forecast`): desaninhamento do `weather_response.hourly` com `posexplode` dos horários e `element_at` alinhado por índice — uma linha por localidade × hora UTC (`forecast_time_utc`, `temperature_2m`, `relative_humidity_2m`, `precipitation_mm`, `wind_speed_10m`), com deduplicação determinística por `(location_id, forecast_time_utc)` (P9).
 * **Validações fail-fast:** chaves nulas, coordenadas inválidas e duplicatas por `(location_id, forecast_time_utc)` abortam a execução.
+* **Deduplicação determinística (P9):** `row_number()` com janela por chave natural e ordenação `_ingestion_ts DESC, _source_file DESC`; prevalece o snapshot mais recente, evitando a escolha arbitrária de `dropDuplicates`.
 * **Carga:** MERGE upsert (`whenMatchedUpdateAll` + `whenNotMatchedInsertAll`) por `location_id` (dimensão) e `(location_id, forecast_time_utc)` (fato) — nova extração adiciona o novo dia de previsão sem duplicar o existente.
 
 ## 16. Modelo analítico Gold
@@ -242,7 +243,36 @@ Detalhes de deploy: [`README-DEPLOY.md`](README-DEPLOY.md).
 
 ## 22. Resultados obtidos
 
-**Execução end-to-end comprovada — 28/12/2026.**
+**Execução de entrega end-to-end — 30/12/2026 (referência principal).**
+
+* **Job ID:** `533699613715352` · **Run ID:** `875368939937998` · **Estado:** SUCCESS · **Duração:** 186,7 s · **5/5 tarefas concluídas**.
+
+| Tarefa | Duração | Estado |
+|---|---:|---|
+| Ingestion | 87 s | SUCCESS |
+| Bronze | 29 s | SUCCESS |
+| Silver | 26 s | SUCCESS |
+| Gold | 20 s | SUCCESS |
+| Delta Governance | 23 s | SUCCESS |
+
+**Estado final das camadas:**
+
+| Camada / tabela | Registros / estado |
+|---|---:|
+| Landing | 14 arquivos JSON · 7 lotes pareados por `batch_id` |
+| `bronze.usgs_monitoring_locations` | 40 |
+| `bronze.open_meteo_forecasts` | 40 |
+| `silver.dim_monitoring_location` | 5 |
+| `silver.fact_weather_forecast` | 360 |
+| `gold.dim_location` | 5 |
+| `gold.fact_weather_forecast` | 360 |
+| `gold.agg_weather_daily` | 15 |
+
+Integridade validada: 360/360 chaves únicas na fato Silver, 24 registros horários por localidade/dia, zero registros órfãos, zero divergências entre Silver e Gold e zero divergências no recálculo do agregado. Governança: Time Travel funcional (versão histórica da fato com 120 linhas), nenhuma operação destrutiva e comentários no Unity Catalog em 7/7 tabelas e 95/95 colunas.
+
+**Correções finais incluídas nesta execução:** P8 (ingestão extrai e valida ambas as APIs antes de persistir os dois envelopes) e P9 (deduplicação determinística na Silver via `row_number`).
+
+**Execução anterior — 28/12/2026.**
 
 * **Job ID:** `533699613715352` · **Run ID:** `378977879179260` · **Estado:** SUCCESS · **Duração:** ~181 s · **Tentativas:** primeira execução, sem erros ou reexecuções.
 
@@ -299,7 +329,7 @@ Nenhuma dessas pendências constitui falha da execução de 28/12/2026.
 
 ## 24. Próximas evoluções
 
-* Backfill de `_extracted_at` e decisão sobre a limpeza das duplicatas históricas da Bronze.
+* Limpeza opcional das duplicatas históricas da Bronze, preservadas deliberadamente no escopo FT03.
 * Formalização de política de retenção/arquivamento da Landing.
 * Agendamento do job (schedule) ou trigger sob demanda integrado a eventos.
 * Monitoramento e alertas (qualidade/frescor via `_extracted_at`).
