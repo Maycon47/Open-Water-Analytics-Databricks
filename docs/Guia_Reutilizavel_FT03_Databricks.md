@@ -149,6 +149,10 @@ Marque cada item somente quando houver evidência suficiente. A matriz oficial d
 - [ ] Validar status e payload JSON.
 - [ ] Implementar parâmetros dinâmicos.
 - [ ] Criar identificador único por lote.
+- [ ] Extrair e validar todas as fontes do lote antes de iniciar a persistência.
+- [ ] Garantir que uma falha em qualquer fonte não deixe arquivos parciais/órfãos na Landing.
+- [ ] Gravar os envelopes das fontes somente após a extração completa, com o mesmo identificador de lote.
+- [ ] Testar controladamente o cenário em que uma fonte responde e outra falha.
 - [ ] Gravar JSON original no Volume.
 - [ ] Organizar arquivos por fonte, entidade e data.
 - [ ] Evitar sobrescrever lotes anteriores.
@@ -175,6 +179,8 @@ Marque cada item somente quando houver evidência suficiente. A matriz oficial d
 - [ ] Desaninhar estruturas JSON.
 - [ ] Tratar nulos e valores inválidos.
 - [ ] Remover duplicidades conforme chaves de negócio.
+- [ ] Definir regra determinística de sobrevivência (por exemplo, `row_number()` com ordenação explícita por timestamp e desempate estável); não depender de `dropDuplicates` quando a linha sobrevivente impactar o resultado.
+- [ ] Reexecutar a transformação e comparar os resultados para comprovar estabilidade/idempotência.
 - [ ] Validar relacionamentos e integridade referencial.
 - [ ] Documentar regras de qualidade.
 - [ ] Implementar carga incremental.
@@ -215,6 +221,7 @@ Marque cada item somente quando houver evidência suficiente. A matriz oficial d
 - [ ] Validar parâmetros e valores padrão.
 - [ ] Configurar computação compatível.
 - [ ] Validar concorrência e comportamento em falhas.
+- [ ] Testar falha parcial da ingestão e comprovar que nenhum lote incompleto é persistido.
 - [ ] Executar tarefas isoladamente quando necessário.
 - [ ] Executar pipeline End-to-End.
 - [ ] Guardar Run ID, estado, duração e evidências.
@@ -355,7 +362,7 @@ Não altere arquivos existentes sem autorização.
 ```text
 Implemente a arquitetura de ingestão para as duas APIs.
 
-Requisitos: cliente HTTP reutilizável, timeout configurável, tratamento de status HTTP e exceções, retry com backoff exponencial, respeito a Retry-After quando disponível, paginação conforme o contrato real, validação do JSON, parâmetros dinâmicos, logs e identificação única por lote.
+Requisitos: cliente HTTP reutilizável, timeout configurável, tratamento de status HTTP e exceções, retry com backoff exponencial, respeito a Retry-After quando disponível, paginação conforme o contrato real, validação do JSON, parâmetros dinâmicos, logs e identificação única por lote. Quando o lote depende de mais de uma fonte, extraia e valide todas as respostas antes de persistir qualquer envelope; uma falha não pode deixar artefatos parciais que aparentem uma execução completa.
 
 Antes de implementar, apresente diagnóstico, estratégia, arquivos que serão alterados e testes previstos. Depois da aprovação, entregue o código completo.
 ```
@@ -365,7 +372,7 @@ Antes de implementar, apresente diagnóstico, estratégia, arquivos que serão a
 ```text
 Implemente a gravação dos JSON originais no Unity Catalog Volume.
 
-Organize por fonte, entidade e data. Cada execução deve ter identidade própria e não sobrescrever lotes anteriores. Registre batch_id, horário UTC, origem e caminho do arquivo.
+Organize por fonte, entidade e data. Cada execução deve ter identidade própria e não sobrescrever lotes anteriores. Registre batch_id, horário UTC, origem e caminho do arquivo. Se duas ou mais fontes formarem um único lote lógico, só inicie a persistência depois que todas forem extraídas e validadas; todos os envelopes devem compartilhar o mesmo batch_id.
 
 Trate falhas de escrita e não considere a extração concluída antes de confirmar a gravação.
 
@@ -391,7 +398,9 @@ Implemente as transformações Silver: padronização de nomes, tipagem, desanin
 
 Utilize MERGE/upsert quando adequado à granularidade e às chaves de negócio.
 
-Garanta que reexecutar o mesmo lote não gere duplicidade e que uma nova extração seja processada conforme a regra incremental definida.
+Defina explicitamente a regra determinística para resolver múltiplas linhas da mesma chave natural. Quando a seleção do registro mais recente for necessária, use uma janela como `row_number()` com ordenação completa e desempate estável; não dependa de `dropDuplicates` sem garantia de qual linha sobreviverá.
+
+Garanta que reexecutar o mesmo lote não gere duplicidade e que uma nova extração seja processada conforme a regra incremental definida. Compare os resultados de execuções consecutivas para comprovar estabilidade.
 
 Não altere Bronze, Gold ou Workflow sem autorização.
 ```
@@ -526,9 +535,9 @@ Os testes devem refletir os requisitos oficiais e as decisões arquiteturais apr
 | Camada | Testes sugeridos |
 |---|---|
 | APIs | Conexão, status, JSON, parâmetros, paginação, timeout e falhas. |
-| Landing | Arquivos originais, identidade de lote, preservação e rastreabilidade. |
+| Landing | Arquivos originais, identidade de lote, preservação, rastreabilidade, pareamento das fontes e teste de falha parcial sem persistência de lote incompleto. |
 | Bronze | Schema, metadados, replay idempotente e novos lotes. |
-| Silver | Tipagem, desaninhamento, nulos, duplicidades, MERGE e integridade. |
+| Silver | Tipagem, desaninhamento, nulos, deduplicação determinística por chave, repetibilidade da seleção, MERGE e integridade. |
 | Gold | Granularidade, métricas, relacionamentos e perguntas de negócio. |
 | Delta | Histórico, Time Travel, detalhe físico, otimização e retenção. |
 | Unity Catalog | Comentários e metadados. |
@@ -605,6 +614,8 @@ O projeto somente deve ser considerado concluído quando:
 - [ ] As tabelas finais apresentarem resultados coerentes.
 - [ ] O Workflow estiver configurado corretamente.
 - [ ] Os notebooks exportados corresponderem à versão executada.
+- [ ] As documentações distinguirem resultados históricos, estado atual, limitações e testes não executados.
+- [ ] Correções registrarem tanto a implementação quanto a evidência de validação.
 - [ ] A documentação estiver atualizada.
 - [ ] O repositório estiver publicado e acessível.
 - [ ] Limitações e pendências estiverem declaradas.
@@ -639,3 +650,17 @@ O objetivo é que o estudante compreenda o que está construindo, consiga explic
 **Projeto de referência:** Open Water Analytics — https://github.com/Maycon47/Open-Water-Analytics-Databricks
 
 Utilize o repositório como referência de arquitetura, organização e documentação. Desenvolva e valide seu próprio projeto, com suas próprias decisões, testes e evidências.
+
+## 13. Lições técnicas consolidadas do projeto de referência
+
+As práticas abaixo foram exercitadas no Open Water Analytics e devem ser avaliadas em outros projetos FT03 quando forem compatíveis com seus requisitos e fontes:
+
+1. **Consistência de lotes com múltiplas fontes:** gere um único batch_id por execução lógica, extraia e valide todas as fontes antes da persistência e grave os envelopes pareados somente após sucesso completo. Teste explicitamente o cenário em que uma fonte responde e outra falha.
+2. **Identidade e idempotência na Bronze:** diferencie replay do mesmo arquivo de uma nova extração com conteúdo igual. Use a identidade do arquivo/lote e a chave de negócio compatível com a granularidade; não use apenas hash do conteúdo como identidade da execução.
+3. **Deduplicação determinística na Silver:** defina qual registro deve prevalecer por chave natural e implemente uma ordenação total e estável, por exemplo timestamp de ingestão seguido de um desempate por arquivo. `dropDuplicates` elimina duplicatas, mas não expressa, por si só, a regra de sobrevivência.
+4. **Evidência antes de declarar conclusão:** registre Run IDs, status de cada tarefa, contagens por camada, integridade referencial, duplicidades, reconciliação Silver→Gold e resultado dos testes. Separe testes executados daqueles que permanecem pendentes.
+5. **Governança sem exagerar resultados:** `OPTIMIZE` executado não significa necessariamente compactação efetiva; verifique o histórico e o número/tamanho dos arquivos antes de afirmar benefício. Não execute VACUUM sem decisão de retenção e avaliação do impacto sobre Time Travel.
+6. **Documentação cronológica:** mantenha auditorias originais como fotografia do estado em que foram realizadas. Registre correções posteriores em adendos datados, com evidência e estado atual; não reescreva retrospectivamente o diagnóstico histórico.
+7. **Versionamento e publicação:** compare os artefatos exportados com os notebooks efetivamente executados; publique código e documentação em commits identificáveis; depois sincronize o clone local e valide `git status`.
+
+**Exemplo de referência:** no Open Water Analytics, a ingestão final foi validada no run `875368939937998` (30/12/2026, SUCCESS, 5/5 tarefas); a deduplicação Silver determinística foi validada por comparação `EXCEPT` bidirecional sem divergências. Consulte `RELATORIO_FINAL_FT03.md` e `relatorio_tecnico_ingestao_bronze_p1_p2.md` para as evidências e ressalvas específicas do projeto.
