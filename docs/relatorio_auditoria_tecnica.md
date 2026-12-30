@@ -298,3 +298,55 @@ APIs utilizadas: `GET /api/2.1/jobs/get`, `GET /api/2.1/jobs/runs/get`, `GET /ap
 ---
 
 *Relatório gerado por auditoria técnica automatizada (apenas leitura) em 2026-12-24. Todas as afirmações desta seção 1–10 são lastreadas nas evidências das seções 3 e 4.*
+---
+
+## 11. Acompanhamento das correções — posição em 30/12/2026
+
+Esta seção é um adendo à auditoria de 24/12/2026. As seções 1–10 permanecem **fotografia histórica do ambiente auditado naquela data** e não devem ser lidas como descrição do estado atual. Os achados originais não foram apagados nem reescritos; abaixo está a reavaliação com base nas implementações e evidências posteriores documentadas no Relatório Final FT03 e no relatório técnico P1/P2.
+
+### 11.1 Matriz de situação dos achados originais
+
+| Achado original | Situação em 30/12/2026 | Evidência / ressalva |
+|---|---|---|
+| P1 — Bronze não idempotente | **Resolvido** | MERGE insert-only por arquivo e chave natural; replay do lote já ingerido comprovado como no-op. Estado final: 40 registros por tabela e 7 lotes rastreáveis. |
+| P2 — sobrescrita dos envelopes Landing | **Resolvido** | Arquivos identificados por batch_id, pareados entre USGS e Open-Meteo; 14 arquivos em 7 pares no estado final. |
+| P3 — comentários incompletos no Unity Catalog | **Resolvido** | Comentários verificados em 7/7 tabelas e 95/95 colunas via metadados do Unity Catalog. |
+| P4 — OPTIMIZE sem commit de compactação | **Limitação conhecida; sem evidência de ganho de compactação** | O comando foi executado, mas no cenário de tabela de arquivo único foi no-op e não gerou commit OPTIMIZE no histórico. Não declarar melhoria de desempenho. VACUUM não foi executado. |
+| P5 — Job ONE_TIME, sem schedule/notificações | **Permanece como evolução operacional** | O Job continua manual (ONE_TIME); agendamento e notificações não foram implementados. |
+| P6 — saída estruturada das tarefas não retida no run | **Sem nova evidência de alteração** | Este ponto não foi reavaliado por uma alteração específica; não presumir resolvido. |
+| P7 — horizonte forecast_days=1 | **Decisão mantida no escopo atual** | 24 horas por execução foram consideradas suficientes para as perguntas de negócio entregues. Ampliar para 3–7 dias permanece opcional e não foi implementado. |
+| P8 — divergência page_size default interativo × Job | **Não declarado resolvido** | A referência histórica registra 1000 no default interativo e 100 no Job. Este adendo não apresenta evidência de sincronização desses valores. |
+| P9 — tipos crus na Bronze | **Comportamento intencional da arquitetura Medalhão** | A Bronze preserva tipos de origem; casts, padronização e validação são aplicados na Silver. Não é uma correção pendente por si só. |
+| P10 — dimensão sem SCD | **Fora do escopo implementado** | A dimensão atualiza valores por chave; histórico de mudanças de atributos da localidade não foi implementado. Tratar como evolução caso exista requisito analítico de histórico dimensional. |
+
+### 11.2 Refinamentos posteriores que não devem ser confundidos com os P8/P9 originais
+
+Durante o refinamento de 29–30/12 foram usados novamente os rótulos P8 e P9 para dois riscos diferentes dos itens P8 e P9 da tabela da auditoria original:
+
+- **P8 do refinamento — persistência parcial na ingestão:** resolvido no notebook 01 v3 e em src/extraction/pipeline.py v3. As duas APIs são extraídas e validadas antes de qualquer gravação; se uma fonte falhar, nenhum envelope do lote incompleto é persistido. O teste controlado T-PARCIAL foi aprovado com zero arquivos gravados no lote falho.
+- **P9 do refinamento — deduplicação Silver não determinística:** resolvido no notebook 03 por row_number() particionado pelas chaves de negócio e ordenado por _ingestion_ts DESC, _source_file DESC. A validação EXCEPT bidirecional apresentou zero divergências.
+
+Os rótulos são identificadores locais dos refinamentos e **não renumeram nem substituem** os achados P8 e P9 da auditoria original. Para referência futura, utilizar a descrição do problema junto do identificador.
+
+### 11.3 Backfill de _extracted_at
+
+Em 29/12/2026 foi executado MERGE UPDATE-only para preencher o metadado nos dois primeiros lotes v2 que tinham envelopes disponíveis. Foram atualizadas 10 linhas por tabela (20 no total), sem inserções ou exclusões, com timestamps iguais aos envelopes e zero divergências na comparação. Permanecem NULL apenas os 10 registros do lote legado por tabela, pois não há envelope original disponível para recuperar o horário de extração. Não foi realizada limpeza das duplicatas históricas da Bronze.
+
+### 11.4 Execução final de confirmação
+
+O Job 533699613715352 executou:
+
+| Run ID | Data | Duração | Estado |
+|---|---|---:|---|
+| 117857911756924 | 30/12/2026 | 181 s | SUCCESS, 5/5 tarefas |
+| 875368939937998 | 30/12/2026 | 186,7 s | SUCCESS, 5/5 tarefas — execução de entrega |
+
+No run de entrega: Landing 14 JSON/7 pares; Bronze 40 registros por tabela; Silver dimensão/fato 5/360 com 360 chaves únicas e zero órfãos; Gold dimensão/fato/agregado 5/360/15; zero divergências Silver→Gold e no recálculo do agregado; comentários UC 7/7 tabelas e 95/95 colunas. Time Travel foi validado; nenhuma operação destrutiva foi executada.
+
+### 11.5 Conclusão atualizada
+
+A auditoria de 24/12 identificou problemas reais no estado inicial. Os problemas de idempotência da Bronze, preservação da Landing e cobertura de comentários foram corrigidos e verificados. Os refinamentos posteriores de ingestão sem persistência parcial e deduplicação determinística Silver também foram testados e incluídos na execução final bem-sucedida.
+
+Permanecem como limitações ou evoluções: OPTIMIZE sem compactação efetiva no volume atual, Job manual ONE_TIME, ausência de teste de falha no processamento Bronze/Silver, retenção definitiva da Landing ainda não formalizada, forecast_days=1, dimensão sem SCD e metadados _extracted_at irrecuperáveis no lote legado. O ponto P8 original (page_size) exige conferência específica do código se for necessário declará-lo resolvido.
+
+**Conclusão:** esta auditoria continua válida como registro do diagnóstico inicial de 24/12/2026. Para o estado de entrega em 30/12/2026, utilizar esta seção 11 em conjunto com o Relatório Final FT03 e o Status de Implementação.
